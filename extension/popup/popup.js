@@ -179,7 +179,9 @@
 
     const badge = document.createElement('span');
     badge.className = 'status status-' + result.status;
-    badge.textContent = statusLabel(result.status);
+    // An empty repository clones successfully but has no files to show; say so
+    // instead of letting the empty folder look like a failure.
+    badge.textContent = result.empty ? '成功（空）' : statusLabel(result.status);
 
     head.append(repo, badge);
     item.appendChild(head);
@@ -195,6 +197,11 @@
       const message = document.createElement('div');
       message.className = 'result-message';
       message.textContent = result.message;
+      item.appendChild(message);
+    } else if (result.empty) {
+      const message = document.createElement('div');
+      message.className = 'result-message';
+      message.textContent = '空のリポジトリのため、中身はありません（.git のみ）';
       item.appendChild(message);
     }
 
