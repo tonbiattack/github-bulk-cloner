@@ -63,9 +63,9 @@ cd github-bulk-cloner
 .\installer\setup.ps1 -Dev -ExtensionId <32文字の拡張ID>
 ```
 
-`-ExtensionId` を渡すと、`installer/store-extension-id.txt` のストア版 ID より優先されます。
+`-ExtensionId` を渡すと、その ID も許可されます。ストア版の ID（`installer/store-extension-id.txt`）は常に許可されるため、両方を登録したいときに使います。
 
-> `allowed_origins` は 1 つの ID しか持てません。ストア版と開発版を切り替えるときは、そのつど `setup.ps1` を実行し直してください。切り替え後に Chrome で拡張を再読み込みすると、ポップアップのバッジが「接続 OK」に戻ります。
+> `setup.ps1` は、このリポジトリの `extension` フォルダが読み込まれている開発版を Chrome のプロファイルから検出し、ストア版と開発版の両方を `allowed_origins` に登録します。片方だけを使う場合は、使わないほうを `chrome://extensions` で無効にしてください（両方を有効にするとチェックボックスが二重に出ます）。
 
 ストア版を使う場合は、引数なしで実行すれば記載済みの ID が使われます。
 

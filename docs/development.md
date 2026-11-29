@@ -69,7 +69,7 @@ MV3 の service worker はアイドルで停止します。停止するとメモ
 | ジャンクション / シンボリックリンク | owner ディレクトリを `EvalSymlinks` で解決し、root 外なら拒否する |
 | 既存ディレクトリ | `Lstat` で存在を確認し、上書き・削除・pull をしない |
 | 認証情報の漏洩 | `GIT_TERMINAL_PROMPT=0` などで対話を無効化し、出力から URL の userinfo を伏せる |
-| 拡張の制限 | `allowed_origins` に当該拡張 ID のみを登録する |
+| 拡張の制限 | `allowed_origins` に、ストア版と（検出できた場合）開発版の拡張 ID のみを登録する |
 
 ### 冪等な DOM 操作
 
@@ -414,4 +414,4 @@ Get-Content .\installer\store-extension-id.txt | Where-Object { $_ -and -not $_.
 - 1 リポジトリあたりのタイムアウトは 10 分。
 - 保存先は既定で `<root>/<repo>` のフラット配置。`layout: "owner"` で `<root>/<owner>/<repo>` になる。
 - 保存先フォルダが無ければ自動作成する。相対パスとファイルは拒否する。
-- ストア版と開発版は同時に使えない（`allowed_origins` は 1 つの ID のみ）。
+- ストア版と開発版は同居できる（`allowed_origins` に両方を登録する）。両方を有効にするとチェックボックスが二重になるため、片方は無効にする。
