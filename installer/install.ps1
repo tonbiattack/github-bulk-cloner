@@ -178,12 +178,26 @@ Write-Step 'ネイティブメッセージングマニフェストを作成し�
 $manifestPath = Join-Path $InstallDir $ManifestName
 
 if (-not $SkipRegister) {
+  # The store build may be installed next to this development build; allow it
+  # too so setup.ps1 and install.ps1 agree on the manifest.
+  $origins = @("chrome-extension://$ExtensionId/")
+  $storeIdFile = Join-Path $PSScriptRoot 'store-extension-id.txt'
+  if (Test-Path -LiteralPath $storeIdFile) {
+    $storeId = Get-Content -LiteralPath $storeIdFile |
+      Where-Object { $_ -and -not $_.StartsWith('#') } |
+      Select-Object -First 1
+    if ($storeId) {
+      $storeOrigin = "chrome-extension://$($storeId.Trim())/"
+      if ($origins -notcontains $storeOrigin) { $origins += $storeOrigin }
+    }
+  }
+
   $manifest = [ordered]@{
     name            = $HostName
     description     = 'GitHub Bulk Cloner native messaging host'
     path            = $exePath
     type            = 'stdio'
-    allowed_origins = @("chrome-extension://$ExtensionId/")
+    allowed_origins = $origins
   }
   $json = $manifest | ConvertTo-Json -Depth 4
   # Chrome requires UTF-8 without a BOM.

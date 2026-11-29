@@ -17,14 +17,16 @@
   Re-running repairs the installation. -Uninstall removes it.
 
   The store build uses a fixed extension ID, so the user never copies an ID.
-  A development (unpacked) build uses its own ID: pass -Dev -ExtensionId.
+  A development (unpacked) build uses its own ID; it is detected from the local
+  Chrome profile when loaded, and both origins are registered together.
 
 .PARAMETER ExtensionId
-  Extension ID to allow. Defaults to the store ID once published. Required
-  with -Dev, where the ID comes from chrome://extensions.
+  Extra extension ID to allow, for example a development build that is not
+  loaded in a detectable profile yet. The store ID is always allowed too.
 
 .PARAMETER Dev
-  Register a development (unpacked) extension instead of the store build.
+  Keep the development (unpacked) extension working. The store ID is still
+  allowed, so both builds can coexist.
 
 .PARAMETER HostPath
   Install this local executable instead of downloading a release.
@@ -107,6 +109,53 @@ function Stop-RunningHost {
   Start-Sleep -Milliseconds 300
 }
 
+# Returns the ID of the unpacked development build when this repository's
+# extension folder is loaded in a local Chrome profile, or $null.
+#
+# The store build and the development build have different IDs, and Chrome only
+# lets the origins listed in the manifest connect. Detecting the development
+# build keeps "setup.ps1" working whichever of the two is enabled.
+function Find-DevExtensionId {
+  $extensionDir = (Resolve-Path (Join-Path $PSScriptRoot '..\extension') -ErrorAction SilentlyContinue)
+  if (-not $extensionDir) { return $null }
+  $target = $extensionDir.Path
+
+  $roots = @(
+    (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'),
+    (Join-Path $env:LOCALAPPDATA 'Google\Chrome Beta\User Data'),
+    (Join-Path $env:LOCALAPPDATA 'Google\Chrome Dev\User Data'),
+    (Join-Path $env:LOCALAPPDATA 'Chromium\User Data'),
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data')
+  )
+
+  foreach ($root in $roots) {
+    if (-not (Test-Path -LiteralPath $root)) { continue }
+    foreach ($profile in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
+      $prefs = Join-Path $profile.FullName 'Secure Preferences'
+      if (-not (Test-Path -LiteralPath $prefs)) { continue }
+      try {
+        $json = Get-Content -LiteralPath $prefs -Raw | ConvertFrom-Json
+      } catch {
+        continue
+      }
+      # StrictMode rejects missing properties, so every hop is checked.
+      $extensions = $json.PSObject.Properties['extensions']
+      if (-not $extensions) { continue }
+      $settings = $extensions.Value.PSObject.Properties['settings']
+      if (-not $settings) { continue }
+      foreach ($property in $settings.Value.PSObject.Properties) {
+        $value = $property.Value
+        if (-not $value) { continue }
+        $pathProperty = $value.PSObject.Properties['path']
+        if (-not $pathProperty) { continue }
+        # Unpacked extensions record the folder they were loaded from.
+        if ($pathProperty.Value -and $pathProperty.Value -ieq $target) { return $property.Name }
+      }
+    }
+  }
+  return $null
+}
+
 # --------------------------------------------------------------- uninstall
 
 if ($Uninstall) {
@@ -137,14 +186,23 @@ if ($Uninstall) {
 
 Write-Step '拡張 ID を確認しています'
 
+# The store build has a fixed ID; a development (unpacked) build has its own
+# path-derived ID. Both can be installed at once, so both origins are allowed.
+$StoreExtensionId = $null
+$storeIdFile = Join-Path $PSScriptRoot 'store-extension-id.txt'
+if (Test-Path -LiteralPath $storeIdFile) {
+  $candidate = Get-Content -LiteralPath $storeIdFile |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    Select-Object -First 1
+  if ($candidate) { $StoreExtensionId = $candidate.Trim() }
+}
+
 if ([string]::IsNullOrWhiteSpace($ExtensionId)) {
-  $storeIdFile = Join-Path $PSScriptRoot 'store-extension-id.txt'
-  if (Test-Path -LiteralPath $storeIdFile) {
-    $candidate = Get-Content -LiteralPath $storeIdFile |
-      Where-Object { $_ -and -not $_.StartsWith('#') } |
-      Select-Object -First 1
-    if ($candidate) { $ExtensionId = $candidate.Trim() }
-  }
+  $ExtensionId = Find-DevExtensionId
+  if ($ExtensionId) { Write-Ok "開発版の拡張を検出しました: $ExtensionId" }
+}
+if ([string]::IsNullOrWhiteSpace($ExtensionId)) {
+  $ExtensionId = $StoreExtensionId
 }
 
 if ([string]::IsNullOrWhiteSpace($ExtensionId)) {
@@ -165,10 +223,18 @@ if ($ExtensionId -notmatch '^[a-p]{32}$') {
   throw "拡張 ID の形式が不正です: $ExtensionId （32文字の a-p である必要があります）"
 }
 
-if (-not $Dev -and $ExtensionId -notmatch '^[a-p]{32}$') {
-  throw 'ストア版の ID として不正です。'
+if ($StoreExtensionId -and $StoreExtensionId -notmatch '^[a-p]{32}$') {
+  throw "ストア版の拡張 ID が不正です: $StoreExtensionId"
 }
-Write-Ok $ExtensionId
+
+# Every allowed origin, store build first.
+$Origins = @()
+foreach ($id in @($StoreExtensionId, $ExtensionId)) {
+  if ([string]::IsNullOrWhiteSpace($id)) { continue }
+  $origin = "chrome-extension://$id/"
+  if ($Origins -notcontains $origin) { $Origins += $origin }
+}
+Write-Ok ($Origins -join ', ')
 
 # ------------------------------------------------------------ existing state
 
@@ -309,7 +375,7 @@ $manifest = [ordered]@{
   description     = 'GitHub Bulk Cloner native messaging host'
   path            = $ExePath
   type            = 'stdio'
-  allowed_origins = @("chrome-extension://$ExtensionId/")
+  allowed_origins = $Origins
 }
 $json = $manifest | ConvertTo-Json -Depth 4
 # Chrome requires UTF-8 without a BOM.
@@ -345,7 +411,7 @@ Write-Host 'セットアップが完了しました。' -ForegroundColor Green
 Write-Host ''
 Write-Host "  実行ファイル : $ExePath"
 Write-Host "  マニフェスト : $ManifestPath"
-Write-Host "  拡張 ID      : $ExtensionId"
+Write-Host "  許可した拡張 : $($Origins -join `", `")"
 Write-Host ''
 Write-Host '次の手順:'
 Write-Host '  1. chrome://extensions で拡張を再読み込みする'
