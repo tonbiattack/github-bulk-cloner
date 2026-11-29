@@ -104,6 +104,51 @@ func TestCloneReportsMissingGit(t *testing.T) {
 	}
 }
 
+func TestSuccessOutcomeFlagsEmptyRepository(t *testing.T) {
+	runner, root := newRunner(t)
+
+	emptyTarget := filepath.Join(root, "empty")
+	if err := os.MkdirAll(filepath.Join(emptyTarget, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	empty := runner.successOutcome(emptyTarget, protocol.Result{Repository: "owner/empty"})
+	if empty.Status != protocol.StatusSuccess {
+		t.Fatalf("status = %q, want success", empty.Status)
+	}
+	if !empty.Empty {
+		t.Fatal("clone of a repository with only .git was not flagged as empty")
+	}
+
+	fullTarget := filepath.Join(root, "full")
+	if err := os.MkdirAll(filepath.Join(fullTarget, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fullTarget, "README.md"), []byte("content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	full := runner.successOutcome(fullTarget, protocol.Result{Repository: "owner/full"})
+	if full.Empty {
+		t.Fatal("clone with a working tree was flagged as empty")
+	}
+}
+
+func TestIsEmptyWorktree(t *testing.T) {
+	root := t.TempDir()
+
+	withGit := filepath.Join(root, "with-git")
+	if err := os.MkdirAll(filepath.Join(withGit, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !isEmptyWorktree(withGit) {
+		t.Error("directory holding only .git should be empty")
+	}
+
+	// An unreadable or missing directory must never be reported as empty.
+	if isEmptyWorktree(filepath.Join(root, "missing")) {
+		t.Error("missing directory reported as empty")
+	}
+}
+
 func TestTargetPathDoesNotTouchDisk(t *testing.T) {
 	runner, root := newRunner(t)
 

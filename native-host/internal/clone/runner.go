@@ -165,8 +165,7 @@ func (r *Runner) Clone(ctx context.Context, requestID, spec string) protocol.Res
 
 	cloneErr := r.run(ctx, method, spec, target)
 	if cloneErr == nil {
-		result.Status = protocol.StatusSuccess
-		return result
+		return r.successOutcome(target, result)
 	}
 
 	// A public clone can fail because the repository is private. Retry once
@@ -176,8 +175,7 @@ func (r *Runner) Clone(ctx context.Context, requestID, spec string) protocol.Res
 			r.logf("git clone failed for %s, retrying with gh", spec)
 			if ghErr := r.run(ctx, MethodGh, spec, target); ghErr == nil {
 				result.Method = MethodGh
-				result.Status = protocol.StatusSuccess
-				return result
+				return r.successOutcome(target, result)
 			} else {
 				cloneErr = ghErr
 			}
@@ -187,6 +185,32 @@ func (r *Runner) Clone(ctx context.Context, requestID, spec string) protocol.Res
 	result.Status = protocol.StatusFailed
 	result.Message = sanitize(describe(cloneErr))
 	return result
+}
+
+// successOutcome finishes a successful clone, flagging repositories that have
+// no commits. git clone succeeds for those but leaves only .git behind, so the
+// destination looks empty in Explorer and is easy to mistake for a failure.
+func (r *Runner) successOutcome(target string, result protocol.Result) protocol.Result {
+	result.Status = protocol.StatusSuccess
+	result.Empty = isEmptyWorktree(target)
+	return result
+}
+
+// isEmptyWorktree reports whether dir contains nothing but .git.
+//
+// An unreadable directory is reported as non-empty so a permission problem is
+// never described as an empty repository.
+func isEmptyWorktree(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Name() != ".git" {
+			return false
+		}
+	}
+	return true
 }
 
 // existingOutcome decides what to report when the destination already exists.

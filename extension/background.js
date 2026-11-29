@@ -320,7 +320,8 @@ async function startRun(kind, repositories) {
           message: message.message || '',
           method: message.method || '',
           existingGitRepo: message.existingGitRepo,
-          existingRepository: message.existingRepository
+          existingRepository: message.existingRepository,
+          empty: message.empty === true
         });
         runState.completed = runState.results.length;
         broadcast();

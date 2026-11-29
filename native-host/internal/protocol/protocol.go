@@ -73,6 +73,10 @@ type Result struct {
 	Message         string `json:"message,omitempty"`
 	Method          string `json:"method,omitempty"`
 	ExistingGitRepo *bool  `json:"existingGitRepo,omitempty"`
+	// Empty reports that the clone succeeded but the repository has no commits,
+	// so the working tree contains nothing but .git. Explorer hides .git, which
+	// makes such a clone look like a failed one; the extension says so instead.
+	Empty bool `json:"empty,omitempty"`
 	// ExistingRepository is the owner/repo found at the destination when it
 	// differs from the requested one. Only set for StatusConflict.
 	ExistingRepository string `json:"existingRepository,omitempty"`

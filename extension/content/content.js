@@ -285,7 +285,9 @@
 
     switch (result.status) {
       case 'success':
-        setRowStatus(result.repository, 'success', 'clone 済み');
+        // An empty repository clones successfully but leaves only .git behind,
+        // which looks like a failed clone in Explorer.
+        setRowStatus(result.repository, 'success', result.empty ? 'clone 済み（空リポジトリ）' : 'clone 済み');
         break;
       case 'skipped':
         setRowStatus(result.repository, 'skipped', '既にあります');
