@@ -201,3 +201,29 @@ test('collectRepoLinks preserves page order', () => {
   ]);
   assert.deepEqual(candidates.map((c) => c.spec), ['c/three', 'a/one', 'b/two']);
 });
+
+test('repoPageSpec accepts a repository root page', () => {
+  assert.deepEqual(RepoUrl.repoPageSpec('https://github.com/tonbiattack/github-bulk-cloner'), {
+    owner: 'tonbiattack',
+    repo: 'github-bulk-cloner',
+    spec: 'tonbiattack/github-bulk-cloner',
+    url: 'https://github.com/tonbiattack/github-bulk-cloner'
+  });
+  assert.equal(RepoUrl.repoPageSpec('https://github.com/owner/repo/').spec, 'owner/repo');
+  assert.equal(RepoUrl.repoPageSpec('https://github.com/owner/repo?tab=readme').spec, 'owner/repo');
+});
+
+test('repoPageSpec rejects pages that are not the repository root', () => {
+  for (const url of [
+    'https://github.com/owner/repo/issues',
+    'https://github.com/owner/repo/tree/main',
+    'https://github.com/owner/repo/pulls/1',
+    'https://github.com/owner/repo/settings',
+    'https://github.com/orgs/owner/repositories',
+    'https://github.com/topics/javascript',
+    'https://example.com/owner/repo',
+    'https://github.com/onlyowner'
+  ]) {
+    assert.equal(RepoUrl.repoPageSpec(url), null, url + ' should not be a repository page');
+  }
+});
