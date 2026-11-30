@@ -57,6 +57,7 @@ node tools/capture-store-assets.js <32文字> $cloneRoot
 - [x] ストアダッシュボードで申請した（v0.1.0、2026-11-24 公開）
 - [ ] v0.1.1 を審査に提出する（2026-11-27 作成）
 - [ ] v0.1.2 を審査に提出する（2026-11-29 作成、空リポジトリの表示を修正）
+- [ ] v0.2.0 を審査に提出する（2026-11-30 作成、個別リポジトリページの Clone locally を追加）
 
 ## 権限の正当性
 
@@ -114,4 +115,4 @@ https://tonbiattack.github.io/github-bulk-cloner/privacy-policy.html
 
 ## ストア版と開発版の共存
 
-`allowed_origins` は 1 つの ID しか持てないため、ストア版と開発版を同じ端末で同時に使うことはできません。両方試す場合は、片方を使うときに `setup.ps1 -Dev -ExtensionId <ID>` で登録し直してください。`setup.ps1` は別の場所に登録がある場合、`-Repair` を付けない限り上書きしません。
+`setup.ps1` / `install.ps1` はストア版と開発版の両方を `allowed_origins` に登録します（開発版の ID は Chrome の設定から自動で見つけます）。両方を同時に有効にすると一覧のチェックボックスが二重に出るため、どちらか片方を無効にしてください。

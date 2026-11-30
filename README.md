@@ -117,6 +117,14 @@ go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o github-bulk-cloner-
 
 clone 先は `<保存先>\<repo>` です（既定 `C:\apps`）。保存先はポップアップで変更できます。
 
+### 個別リポジトリページから clone
+
+リポジトリのトップページ（例: `https://github.com/owner/repo`）では、GitHub の **Code** ボタンの隣に **Clone locally** が表示されます。クリックすると一覧のチェックと同じ保存先設定で clone し、結果がボタンの横に出ます（実行中は二重クリックできません）。
+
+- 対象はリポジトリ直下のページのみです。Issues / Pull requests / Settings / ファイル表示などには表示されません
+- GitHub の画面遷移（SPA）に追従し、別のリポジトリへ移るとボタンはそのリポジトリのものに切り替わります
+- Public / Private、空リポジトリ、所有者ごとの保存先設定は一覧からの clone と同じ挙動です
+
 ### 対応ページ
 
 - プロフィール / Organization の Repositories タブ（`?tab=repositories`）
@@ -124,8 +132,9 @@ clone 先は `<保存先>\<repo>` です（既定 `C:\apps`）。保存先はポ
 - トピックページ（`/topics/<topic>`）
 - Organization のリポジトリ一覧（`/orgs/<org>/repositories`）
 - ユーザーのリポジトリ一覧（`/<user>/repositories`）
+- 個別リポジトリのトップページ（`/owner/repo`、Code ボタンの横に Clone locally）
 
-リポジトリ内のページ（`/owner/repo/issues` など）は対象外です。
+リポジトリ内のページ（`/owner/repo/issues` など）は一覧のチェックボックス対象外です（トップページのみ Clone locally を表示）。
 
 ## 仕組み
 

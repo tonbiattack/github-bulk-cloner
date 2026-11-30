@@ -166,10 +166,23 @@
     return candidates;
   }
 
+  /**
+   * Recognises a repository's own page (`/owner/repo`), where the extension
+   * offers a one-click clone next to GitHub's Code button.
+   *
+   * Any deeper path (issues, pulls, tree, settings, ...) is not the repository
+   * root and returns null.
+   */
+  function repoPageSpec(href) {
+    const candidate = normalizeRepoUrl(href);
+    return candidate || null;
+  }
+
   return {
     RESERVED_OWNERS,
     parseRepoPath,
     normalizeRepoUrl,
+    repoPageSpec,
     isSupportedPage,
     collectRepoLinks
   };

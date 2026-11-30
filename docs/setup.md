@@ -208,8 +208,9 @@ GitHub のリポジトリ一覧ページで、欲しいリポジトリのチェ�
 - トピックページ（`/topics/<topic>`）
 - Organization のリポジトリ一覧（`/orgs/<org>/repositories`）
 - ユーザーのリポジトリ一覧（`/<user>/repositories`）
+- 個別リポジトリのトップページ（`/owner/repo`、Code ボタンの横に **Clone locally**）
 
-リポジトリ内のページ（`/owner/repo/issues` など）は対象外です。
+リポジトリ内のページ（`/owner/repo/issues` など）はチェックボックスの対象外です。リポジトリのトップページだけは、Code ボタンの横の **Clone locally** からワンクリックで clone できます。
 
 ## Private リポジトリを使う
 
