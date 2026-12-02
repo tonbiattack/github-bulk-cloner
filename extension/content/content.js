@@ -103,6 +103,25 @@
 
   // ------------------------------------------------------ repository page
 
+  /**
+   * Finds the element the clone button is placed after.
+   *
+   * Normal repository pages have GitHub's Code button. A repository with no
+   * commits renders a "Quick setup" page instead, where the Code button does
+   * not exist; the header action list (Pin / Watch / Fork / Star) is the
+   * stable place next to the repository name.
+   */
+  function findRepoAnchor() {
+    return findCodeButton() || findHeaderActions();
+  }
+
+  function findHeaderActions() {
+    for (const element of document.querySelectorAll('[data-testid="repo-header-actions"]')) {
+      if (isVisible(element)) return element;
+    }
+    return null;
+  }
+
   /** Finds GitHub's Code button, whatever wrapper the current UI uses. */
   function findCodeButton() {
     for (const selector of ['[data-testid="code-button"]', 'get-repo button', '#code-button']) {
@@ -144,13 +163,16 @@
    * and replaced only when the page now shows a different repository.
    */
   function ensureRepoButton(candidate) {
-    const action = findCodeButton();
+    const action = findRepoAnchor();
     if (!action) {
       removeRepoButton();
       return;
     }
     if (repoState && repoState.wrapper.isConnected && repoState.wrapper.dataset.gbcSpec === candidate.spec) {
-      if (repoState.wrapper.previousElementSibling !== action) action.after(repoState.wrapper);
+      // GitHub may render the Code button after the header actions, so keep
+      // moving the control to the preferred anchor as the header settles.
+      const target = findRepoAnchor() || action;
+      if (repoState.wrapper.previousElementSibling !== target) target.after(repoState.wrapper);
       return;
     }
 
