@@ -1,12 +1,13 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  End-to-end check of the native host clone protocol.
+  End-to-end check of the native host clone (and pull) protocol.
 
 .DESCRIPTION
   Builds the host, sends a real `clone` request over the native messaging
   protocol, and prints every response frame. Used to verify the host outside
-  Chrome.
+  Chrome. With -Pull, a second `pull` request is sent for the same
+  repositories, which updates what the clone just fetched.
 
 .PARAMETER Root
   Clone root directory. Defaults to a temporary directory.
@@ -14,16 +15,20 @@
 .PARAMETER Repositories
   owner/repo specs to clone. Defaults to a small public repository.
 
+.PARAMETER Pull
+  Send a `pull` request after the clone and print its frames.
+
 .PARAMETER Keep
   Keep the temporary clone root instead of deleting it.
 
 .EXAMPLE
-  .\test-clone.ps1 -Repositories 'octocat/Hello-World'
+  .\test-clone.ps1 -Repositories 'octocat/Hello-World' -Pull
 #>
 [CmdletBinding()]
 param(
   [string]$Root,
   [string[]]$Repositories = @('octocat/Hello-World'),
+  [switch]$Pull,
   [switch]$Keep
 )
 
@@ -85,31 +90,20 @@ function Read-Frame($stream) {
   return [System.Text.Encoding]::UTF8.GetString($body, 0, $offset)
 }
 
-$psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = $exePath
-$psi.UseShellExecute = $false
-$psi.RedirectStandardInput = $true
-$psi.RedirectStandardOutput = $true
-$psi.RedirectStandardError = $true
-$psi.CreateNoWindow = $true
-
-$process = [System.Diagnostics.Process]::Start($psi)
-$failed = $false
-
-try {
+# Sends one request and prints frames until `done` or `error`.
+# Returns $true when a repository failed or the request was rejected.
+function Invoke-Request($process, [string]$type) {
   $request = [ordered]@{
-    type         = 'clone'
+    type         = $type
     requestId    = 'e2e-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
     root         = $Root
     repositories = $Repositories
   } | ConvertTo-Json -Compress
 
-  Write-Host "root: $Root" -ForegroundColor Cyan
-  Write-Host "repositories: $($Repositories -join ', ')" -ForegroundColor Cyan
-  Write-Host ''
-
+  Write-Host ("== {0} ==" -f $type) -ForegroundColor Cyan
   Send-Frame $process.StandardInput.BaseStream $request
 
+  $anyFailed = $false
   $finished = $false
   while (-not $finished) {
     $json = Read-Frame $process.StandardOutput.BaseStream
@@ -129,7 +123,7 @@ try {
         if ($path) { Write-Host "        $path" -ForegroundColor DarkGray }
         $detail = Get-Field $message 'message'
         if ($detail) { Write-Host "        $detail" -ForegroundColor DarkGray }
-        if ($status -eq 'failed') { $failed = $true }
+        if ($status -eq 'failed') { $anyFailed = $true }
       }
       'done' {
         $summary = Get-Field $message 'summary'
@@ -140,13 +134,38 @@ try {
       }
       'error' {
         Write-Host ("エラー [{0}] {1}" -f (Get-Field $message 'code'), (Get-Field $message 'message')) -ForegroundColor Red
-        $failed = $true
+        $anyFailed = $true
         $finished = $true
       }
       default {
         Write-Host "  $json" -ForegroundColor DarkGray
       }
     }
+  }
+  return $anyFailed
+}
+
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $exePath
+$psi.UseShellExecute = $false
+$psi.RedirectStandardInput = $true
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.CreateNoWindow = $true
+
+$process = [System.Diagnostics.Process]::Start($psi)
+$failed = $false
+
+try {
+  Write-Host "root: $Root" -ForegroundColor Cyan
+  Write-Host "repositories: $($Repositories -join ', ')" -ForegroundColor Cyan
+  Write-Host ''
+
+  if (Invoke-Request $process 'clone') { $failed = $true }
+
+  if ($Pull) {
+    Write-Host ''
+    if (Invoke-Request $process 'pull') { $failed = $true }
   }
 
   # Close stdin so the host's read loop ends and it exits; only then can stderr

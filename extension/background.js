@@ -219,42 +219,52 @@ function describeConnectError(error) {
 // -------------------------------------------------------------- run start
 
 /**
- * Repositories waiting to be cloned, in the order they were requested.
+ * Runs waiting to start, in the order they were requested.
  *
  * Checking several boxes in quick succession must not fail with "already
- * running", so clone requests are queued and drained one at a time. Each queue
+ * running", so requests are queued and drained one at a time. Each queue
  * entry is one request, so a multi-repository request stays a single run.
  */
-const cloneQueue = [];
+const runQueue = [];
 let drainingQueue = false;
 
-/** Queues a clone request. */
-function enqueueClone(repositories) {
+/** Queues a run of the given kind. */
+function enqueueRun(kind, repositories) {
   const specs = (Array.isArray(repositories) ? repositories : [])
     .filter((spec) => typeof spec === 'string' && spec.trim() !== '')
     .map((spec) => spec.trim());
 
   if (specs.length === 0) return;
-  cloneQueue.push(specs);
-  drainCloneQueue();
+  runQueue.push({ kind, specs });
+  drainQueue();
 }
 
-/** Runs queued clone requests one at a time until the queue is empty. */
-async function drainCloneQueue() {
+/** Queues a clone request. */
+function enqueueClone(repositories) {
+  enqueueRun('clone', repositories);
+}
+
+/** Queues an update request for repositories that are already cloned. */
+function enqueuePull(repositories) {
+  enqueueRun('pull', repositories);
+}
+
+/** Runs queued requests one at a time until the queue is empty. */
+async function drainQueue() {
   if (drainingQueue) return;
   drainingQueue = true;
 
   try {
-    while (cloneQueue.length > 0) {
+    while (runQueue.length > 0) {
       if (runState.status === 'running') {
         // Wait for the active run to finish before starting the next one.
         await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }
 
-      const specs = cloneQueue.shift();
+      const job = runQueue.shift();
       try {
-        await startRun('clone', specs);
+        await startRun(job.kind, job.specs);
       } catch {
         // A failed start is reported through the run state; keep draining.
       }
@@ -271,7 +281,7 @@ async function drainCloneQueue() {
 /**
  * Starts a native host run.
  *
- * @param {'clone'} kind
+ * @param {'clone'|'pull'} kind
  * @param {string[]} repositories owner/repo specs.
  */
 async function startRun(kind, repositories) {
@@ -314,6 +324,7 @@ async function startRun(kind, repositories) {
     switch (message.type) {
       case 'result':
         runState.results.push({
+          kind: runState.kind,
           repository: message.repository,
           status: message.status,
           path: message.path || '',
@@ -529,6 +540,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       // rejected with "already running".
       enqueueClone(message.repositories);
       sendResponse({ status: 'queued', kind: 'clone' });
+      return false;
+
+    case 'gbc:startPull':
+      // Update repositories that were cloned earlier; never clones.
+      enqueuePull(message.repositories);
+      sendResponse({ status: 'queued', kind: 'pull' });
       return false;
 
     case 'gbc:getRunState':

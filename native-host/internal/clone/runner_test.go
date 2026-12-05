@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -220,6 +221,25 @@ func TestDescribeProducesActionableMessages(t *testing.T) {
 	}
 }
 
+// TestDescribeExplainsBlockedPulls checks that the reasons a fast-forward can
+// be impossible reach the user as instructions rather than raw git output.
+func TestDescribeExplainsBlockedPulls(t *testing.T) {
+	cases := [][2]string{
+		{"fatal: Not possible to fast-forward, aborting.", "fast-forward できません"},
+		{"error: Your local changes to the following files would be overwritten by merge:", "未コミットの変更"},
+		{"There is no tracking information for the current branch.", "更新先のブランチが設定されていません"},
+		{"fatal: couldn't find remote ref main", "更新先のブランチが見つかりません"},
+		{"You are not currently on a branch.", "ブランチから外れている"},
+		{"fatal: couldn't find remote ref refs/heads/main\nfatal: no such ref was fetched", "更新先のブランチが見つかりません"},
+	}
+	for _, c := range cases {
+		got := describe(&toolError{err: os.ErrInvalid, output: c[0]})
+		if !strings.Contains(got, c[1]) {
+			t.Errorf("describe(%q) = %q, want it to contain %q", c[0], got, c[1])
+		}
+	}
+}
+
 // TestCloneRealRepository performs an actual clone when the environment allows
 // it. It is skipped in short mode and when git or the network is unavailable.
 func TestCloneRealRepository(t *testing.T) {
@@ -256,5 +276,148 @@ func TestCloneRealRepository(t *testing.T) {
 	}
 	if again.ExistingGitRepo == nil || !*again.ExistingGitRepo {
 		t.Fatalf("second clone existingGitRepo = %v, want true", again.ExistingGitRepo)
+	}
+}
+
+// runGit runs git with fixed arguments in dir, failing the test on error.
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestPullRejectsInvalidSpec(t *testing.T) {
+	runner, root := newRunner(t)
+
+	for _, spec := range []string{"", "owner", "owner/repo/extra", "../escape", "owner/-repo"} {
+		result := runner.Pull(context.Background(), "p1", spec)
+		if result.Status != protocol.StatusFailed {
+			t.Errorf("Pull(%q) status = %q, want failed", spec, result.Status)
+		}
+		if result.Message == "" {
+			t.Errorf("Pull(%q) should explain the failure", spec)
+		}
+	}
+
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("rejected specs created entries: %v", entries)
+	}
+}
+
+func TestPullRequiresExistingRepository(t *testing.T) {
+	runner, root := newRunner(t)
+
+	missing := runner.Pull(context.Background(), "p1", "owner/repo")
+	if missing.Status != protocol.StatusFailed {
+		t.Fatalf("missing repository status = %q, want failed", missing.Status)
+	}
+	if !strings.Contains(missing.Message, "clone") {
+		t.Fatalf("message should point at clone first: %q", missing.Message)
+	}
+
+	plain := filepath.Join(root, "repo")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notGit := runner.Pull(context.Background(), "p2", "owner/repo")
+	if notGit.Status != protocol.StatusFailed {
+		t.Fatalf("non-repository status = %q, want failed", notGit.Status)
+	}
+	if !strings.Contains(notGit.Message, "Git") {
+		t.Fatalf("message should say it is not a Git repository: %q", notGit.Message)
+	}
+}
+
+func TestPullRefusesDifferentRepository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+
+	runner, root := newRunner(t)
+	target := filepath.Join(root, "repo")
+	runGit(t, "", "init", "-q", target)
+	runGit(t, target, "remote", "add", "origin", "https://github.com/other/project.git")
+
+	result := runner.Pull(context.Background(), "p1", "owner/repo")
+	if result.Status != protocol.StatusConflict {
+		t.Fatalf("status = %q (%s), want conflict", result.Status, result.Message)
+	}
+	if result.ExistingRepository != "other/project" {
+		t.Fatalf("existingRepository = %q, want other/project", result.ExistingRepository)
+	}
+}
+
+// TestPullFastForwardsAndThenReportsUpToDate exercises the update end to end
+// without the network: the GitHub origin URL is rewritten to a local bare
+// repository, so git really fetches and fast-forwards.
+func TestPullFastForwardsAndThenReportsUpToDate(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+
+	runner, root := newRunner(t)
+	base := t.TempDir()
+
+	src := filepath.Join(base, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, src, "init", "-q", "-b", "main")
+	writeTestFile(t, filepath.Join(src, "README.md"), "one\n")
+	runGit(t, src, "add", ".")
+	runGit(t, src, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "one")
+
+	bare := filepath.Join(base, "remote.git")
+	runGit(t, "", "clone", "-q", "--bare", src, bare)
+
+	target := filepath.Join(root, "repo")
+	runGit(t, "", "clone", "-q", bare, target)
+	runGit(t, target, "remote", "set-url", "origin", "https://github.com/owner/repo.git")
+
+	// Point the GitHub URL at the local bare repository.
+	fileURL := "file:///" + strings.TrimPrefix(strings.ReplaceAll(bare, `\`, "/"), "/")
+	runGit(t, target, "config", "url."+fileURL+".insteadOf", "https://github.com/owner/repo.git")
+
+	writeTestFile(t, filepath.Join(src, "README.md"), "two\n")
+	runGit(t, src, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qam", "two")
+	runGit(t, src, "push", "-q", bare, "main")
+
+	result := runner.Pull(context.Background(), "p1", "owner/repo")
+	if result.Status != protocol.StatusSuccess {
+		t.Fatalf("status = %q (%s), want success", result.Status, result.Message)
+	}
+	data, err := os.ReadFile(filepath.Join(target, "README.md"))
+	if err != nil {
+		t.Fatalf("read updated file: %v", err)
+	}
+	if strings.TrimSpace(string(data)) != "two" {
+		t.Fatalf("working tree not updated: %q", data)
+	}
+
+	again := runner.Pull(context.Background(), "p2", "owner/repo")
+	if again.Status != protocol.StatusSkipped {
+		t.Fatalf("second pull status = %q (%s), want skipped", again.Status, again.Message)
+	}
+	if again.Message != "既に最新です" {
+		t.Fatalf("second pull message = %q", again.Message)
 	}
 }

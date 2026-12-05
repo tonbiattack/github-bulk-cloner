@@ -247,6 +247,7 @@ Chrome を介さず、プロトコルを直接叩いて確認できます。
 ```powershell
 .\installer\test-host.ps1                              # ping のみ
 .\installer\test-clone.ps1 -Repositories 'octocat/Hello-World'   # 実クローン
+.\installer\test-clone.ps1 -Repositories 'octocat/Hello-World' -Pull   # clone → pull も確認
 ```
 
 ## メッセージ仕様
@@ -256,6 +257,14 @@ Chrome を介さず、プロトコルを直接叩いて確認できます。
 ```json
 {"type":"clone","requestId":"...","root":"C:\\apps","repositories":["owner/repo"]}
 ```
+
+拡張 → ホスト（pull）:
+
+```json
+{"type":"pull","requestId":"...","root":"C:\\apps","repositories":["owner/repo"]}
+```
+
+`pull` は保存先の既存リポジトリで `git pull --ff-only` を実行します。clone とは違い、保存先に無いリポジトリは作りません（`failed`）。fast-forward できない場合や未コミットの変更がある場合も `failed` で、作業ツリーには触れません。`origin` が別リポジトリを指す場合は `conflict` です。
 
 ホスト → 拡張（リポジトリ単位）:
 

@@ -223,6 +223,51 @@ func TestServeSkipsExistingAndReportsDone(t *testing.T) {
 	}
 }
 
+// TestServeDispatchesPull checks that a pull request is routed to the pull
+// handler and that a repository that is not on disk is reported, not cloned.
+func TestServeDispatchesPull(t *testing.T) {
+	root := t.TempDir()
+
+	msgs := runServe(t, protocol.Request{
+		Type:         protocol.TypePull,
+		RequestID:    "p1",
+		Root:         root,
+		Repositories: []string{"owner/repo"},
+	})
+
+	if len(msgs) != 2 {
+		t.Fatalf("got %d messages, want result + done: %v", len(msgs), msgs)
+	}
+	if msgs[0]["type"] != protocol.TypeResult {
+		t.Fatalf("first message type = %v, want result", msgs[0]["type"])
+	}
+	if msgs[0]["status"] != protocol.StatusFailed {
+		t.Fatalf("status = %v, want failed", msgs[0]["status"])
+	}
+	if msgs[1]["type"] != protocol.TypeDone {
+		t.Fatalf("second message type = %v, want done", msgs[1]["type"])
+	}
+	summary, ok := msgs[1]["summary"].(map[string]any)
+	if !ok {
+		t.Fatalf("done has no summary: %v", msgs[1])
+	}
+	if summary["failed"] != float64(1) {
+		t.Fatalf("summary.failed = %v, want 1", summary["failed"])
+	}
+}
+
+// TestServeRejectsPullWithoutRequestID checks the shared envelope validation.
+func TestServeRejectsPullWithoutRequestID(t *testing.T) {
+	msgs := runServe(t, protocol.Request{
+		Type:         protocol.TypePull,
+		Root:         t.TempDir(),
+		Repositories: []string{"owner/repo"},
+	})
+	if len(msgs) != 1 || msgs[0]["code"] != "invalid_request" {
+		t.Fatalf("unexpected response: %v", msgs)
+	}
+}
+
 // TestServeDeduplicatesRepositories checks that a repeated spec is cloned once.
 func TestServeDeduplicatesRepositories(t *testing.T) {
 	root := t.TempDir()

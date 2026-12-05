@@ -179,9 +179,18 @@
 
     const badge = document.createElement('span');
     badge.className = 'status status-' + result.status;
-    // An empty repository clones successfully but has no files to show; say so
-    // instead of letting the empty folder look like a failure.
-    badge.textContent = result.empty ? '成功（空）' : statusLabel(result.status);
+    if (result.kind === 'pull') {
+      // Update runs report "updated / already current" rather than clone states.
+      badge.textContent = result.status === 'success'
+        ? '更新'
+        : result.status === 'skipped' ? '最新' : statusLabel(result.status);
+    } else if (result.empty) {
+      // An empty repository clones successfully but has no files to show; say
+      // so instead of letting the empty folder look like a failure.
+      badge.textContent = '成功（空）';
+    } else {
+      badge.textContent = statusLabel(result.status);
+    }
 
     head.append(repo, badge);
     item.appendChild(head);

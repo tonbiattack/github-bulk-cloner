@@ -193,26 +193,49 @@
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
 
-    button.addEventListener('click', () => requestRepoClone(candidate));
+    button.addEventListener('click', () => {
+      const mode = repoState && repoState.mode === 'pull' ? 'pull' : 'clone';
+      requestRepoOperation(candidate, mode);
+    });
     wrapper.append(button, status);
     action.after(wrapper);
 
-    repoState = { spec: candidate.spec, wrapper, button, status, pending: false };
+    repoState = { spec: candidate.spec, wrapper, button, status, pending: false, mode: 'clone' };
   }
 
-  /** Clones the repository shown on this page, once. */
-  function requestRepoClone(candidate) {
+  /**
+   * Switches the button between cloning and updating.
+   *
+   * Once the repository is on disk, pressing the button again runs
+   * `git pull --ff-only` instead of reporting "already exists".
+   */
+  function setRepoMode(mode) {
+    if (!repoState || !repoState.button) return;
+    repoState.mode = mode;
+    const updating = mode === 'pull';
+    repoState.button.textContent = updating ? 'git pull' : 'Clone locally';
+    repoState.button.title = updating
+      ? repoState.spec + ' を保存先で git pull します'
+      : repoState.spec + ' を保存先へ clone します';
+  }
+
+  /** Clones or updates the repository shown on this page, once. */
+  function requestRepoOperation(candidate, mode) {
     if (!repoState || repoState.pending) return;
+    const updating = mode === 'pull';
     repoState.pending = true;
     repoState.button.disabled = true;
-    setRepoStatus('working', 'clone 中…');
+    setRepoStatus('working', updating ? '更新中…' : 'clone 中…');
 
-    sendMessageSafely({ type: 'gbc:startClone', repositories: [candidate.spec] })
+    sendMessageSafely({
+      type: updating ? 'gbc:startPull' : 'gbc:startClone',
+      repositories: [candidate.spec]
+    })
       .then((result) => {
         if (!result) {
           // A null result means the extension context is gone.
           if (!contextInvalidated) {
-            setRepoStatus('failed', 'clone できませんでした');
+            setRepoStatus('failed', updating ? '更新できませんでした' : 'clone できませんでした');
             finishRepoClone();
           }
           return;
@@ -411,14 +434,15 @@
   }
 
   /** Maps a host result to the badge state and text shown on the page. */
-  function resultLabel(result) {
+  function resultLabel(result, updating = false) {
     switch (result.status) {
       case 'success':
+        if (updating) return { state: 'success', text: '更新しました' };
         // An empty repository clones successfully but leaves only .git behind,
         // which looks like a failed clone in Explorer.
         return { state: 'success', text: result.empty ? 'clone 済み（空リポジトリ）' : 'clone 済み' };
       case 'skipped':
-        return { state: 'skipped', text: '既にあります' };
+        return { state: 'skipped', text: updating ? '既に最新です' : '既にあります' };
       case 'conflict':
         // Another repository already occupies the destination; do not claim
         // this one is present.
@@ -435,17 +459,22 @@
     }
   }
 
-  /** Applies a clone result reported by the service worker. */
+  /** Applies a clone or update result reported by the service worker. */
   function applyCloneResult(result) {
     if (!result || typeof result.repository !== 'string') return;
 
-    const label = resultLabel(result);
+    const updating = result.kind === 'pull';
+    const label = resultLabel(result, updating);
     if (!label) return;
 
     setRowStatus(result.repository, label.state, label.text);
 
     if (repoState && repoState.spec && repoState.spec.toLowerCase() === result.repository.toLowerCase()) {
       setRepoStatus(label.state, label.text);
+      // A repository that is now on disk is updated, not cloned again.
+      if (result.status === 'success' || (result.status === 'skipped' && !updating)) {
+        setRepoMode('pull');
+      }
       finishRepoClone();
     }
   }
@@ -700,12 +729,14 @@
 
       switch (message.type) {
         case 'gbc:runUpdate': {
-          // Reflect clone outcomes on the rows and the repository button.
+          // Reflect clone and update outcomes on the rows and the repository
+          // button. Rows only make sense for the list page, but applying them
+          // there is harmless: setRowStatus ignores unknown repositories.
           const state = message.state;
-          if (state && state.kind === 'clone' && Array.isArray(state.results)) {
+          if (state && Array.isArray(state.results)) {
             for (const result of state.results) applyCloneResult(result);
           }
-          if (state && state.kind === 'clone') {
+          if (state) {
             if (state.status === 'error' && state.error) setRepoStatus('failed', state.error);
             if (state.status !== 'running') finishRepoClone();
           }

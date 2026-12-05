@@ -210,7 +210,7 @@ GitHub のリポジトリ一覧ページで、欲しいリポジトリのチェ�
 - ユーザーのリポジトリ一覧（`/<user>/repositories`）
 - 個別リポジトリのトップページ（`/owner/repo`、Code ボタンの横に **Clone locally**。空リポジトリは Pin / Watch の並びの右側）
 
-リポジトリ内のページ（`/owner/repo/issues` など）はチェックボックスの対象外です。リポジトリのトップページだけは、Code ボタンの横の **Clone locally** からワンクリックで clone できます。
+リポジトリ内のページ（`/owner/repo/issues` など）はチェックボックスの対象外です。リポジトリのトップページだけは、Code ボタンの横の **Clone locally** からワンクリックで clone できます。clone 済みのリポジトリではボタンが **git pull** に変わり、押すと `git pull --ff-only` で最新化します（ローカルにコミットがある場合はマージせずに失敗します）。
 
 ## Private リポジトリを使う
 
