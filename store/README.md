@@ -59,6 +59,7 @@ node tools/capture-store-assets.js <32文字> $cloneRoot
 - [ ] v0.1.2 を審査に提出する（2026-11-29 作成、空リポジトリの表示を修正）
 - [ ] v0.2.0 を審査に提出する（2026-11-30 作成、個別リポジトリページの Clone locally を追加）
 - [ ] v0.2.1 を審査に提出する（空リポジトリでも Clone locally を表示）
+- [ ] v0.3.0 を審査に提出する（clone 済みならボタンが git pull に変わり、再押下で `git pull --ff-only` を実行）
 
 ## 権限の正当性
 

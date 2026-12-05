@@ -187,6 +187,121 @@ func (r *Runner) Clone(ctx context.Context, requestID, spec string) protocol.Res
 	return result
 }
 
+// Pull updates a repository that is already cloned.
+//
+// Nothing is created: a missing destination, a folder that is not a Git
+// repository, or an origin pointing somewhere else are reported instead of
+// guessed around. The update itself is `git pull --ff-only`, so local commits
+// are never merged and never rewritten; when a fast-forward is impossible the
+// failure is reported and the working tree is left alone.
+func (r *Runner) Pull(ctx context.Context, requestID, spec string) protocol.Result {
+	result := protocol.Result{
+		Type:       protocol.TypeResult,
+		RequestID:  requestID,
+		Repository: spec,
+	}
+
+	owner, name, err := validate.RepoSpec(spec)
+	if err != nil {
+		result.Status = protocol.StatusFailed
+		result.Message = sanitize(err.Error())
+		return result
+	}
+
+	target, err := validate.TargetWithLayout(r.Root, owner, name, r.Layout)
+	if err != nil {
+		result.Status = protocol.StatusFailed
+		result.Message = sanitize(err.Error())
+		return result
+	}
+	result.Path = target
+
+	info, statErr := os.Stat(target)
+	if errors.Is(statErr, os.ErrNotExist) {
+		result.Status = protocol.StatusFailed
+		result.Message = "保存先にリポジトリがありません。先に clone してください"
+		return result
+	}
+	if statErr != nil {
+		result.Status = protocol.StatusFailed
+		result.Message = sanitize(fmt.Sprintf("保存先を確認できません: %v", statErr))
+		return result
+	}
+	if !info.IsDir() || !validate.IsGitRepo(target) {
+		result.Status = protocol.StatusFailed
+		result.Message = "保存先は Git リポジトリではありません"
+		return result
+	}
+
+	// The remote is the only reliable way to tell which repository a folder
+	// holds, because the flat layout puts every owner's same-named repository
+	// in the same place.
+	existing, ok := r.remoteSpec(ctx, target)
+	if !ok {
+		result.Status = protocol.StatusFailed
+		result.Message = "リモートを確認できないため更新しませんでした"
+		return result
+	}
+	if !validate.SameRepo(existing, spec) {
+		result.Status = protocol.StatusConflict
+		result.ExistingRepository = existing
+		result.Message = sanitize(fmt.Sprintf(
+			"保存先には別のリポジトリ %s があるため更新しませんでした", existing))
+		return result
+	}
+
+	return r.pullOutcome(ctx, target, result)
+}
+
+// pullOutcome runs the update and maps git's result onto a status.
+func (r *Runner) pullOutcome(ctx context.Context, target string, result protocol.Result) protocol.Result {
+	result.Method = MethodGit
+
+	output, err := r.runPull(ctx, target)
+	if err != nil {
+		result.Status = protocol.StatusFailed
+		result.Message = sanitize(describe(err))
+		return result
+	}
+
+	if upToDatePattern.MatchString(output) {
+		result.Status = protocol.StatusSkipped
+		result.Message = "既に最新です"
+		return result
+	}
+
+	result.Status = protocol.StatusSuccess
+	result.Message = "更新しました"
+	return result
+}
+
+// upToDatePattern matches git's "Already up to date." wording.
+var upToDatePattern = regexp.MustCompile(`(?i)already up[ -]to[ -]date`)
+
+// runPull fast-forwards the current branch in dir. Arguments are fixed; the
+// directory was resolved by the runner, never by the caller.
+func (r *Runner) runPull(ctx context.Context, dir string) (string, error) {
+	gitPath, err := r.git()
+	if err != nil {
+		return "", ErrGitMissing
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, r.timeout())
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, gitPath, "pull", "--ff-only")
+	cmd.Dir = dir
+	cmd.Env = toolEnv()
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return string(output), fmt.Errorf("タイムアウトしました（%s）", r.timeout())
+		}
+		return string(output), &toolError{err: err, output: string(output)}
+	}
+	return string(output), nil
+}
+
 // successOutcome finishes a successful clone, flagging repositories that have
 // no commits. git clone succeeds for those but leaves only .git behind, so the
 // destination looks empty in Explorer and is easy to mistake for a failure.
@@ -256,6 +371,10 @@ func (r *Runner) existingOutcome(ctx context.Context, spec, target string, resul
 
 // remoteSpec returns the owner/repo of the origin remote of the working tree
 // at dir, or ok=false when it cannot be determined.
+//
+// It reads the configured URL rather than `git remote get-url`, because
+// get-url applies url.<base>.insteadOf rewrites and would report a local or
+// mirror path instead of the GitHub repository the user actually cloned.
 func (r *Runner) remoteSpec(ctx context.Context, dir string) (string, bool) {
 	gitPath, err := r.git()
 	if err != nil {
@@ -264,7 +383,7 @@ func (r *Runner) remoteSpec(ctx context.Context, dir string) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, gitPath, "remote", "get-url", "origin")
+	cmd := exec.CommandContext(ctx, gitPath, "config", "--get", "remote.origin.url")
 	cmd.Dir = dir
 	cmd.Env = toolEnv()
 	out, err := cmd.Output()
@@ -412,6 +531,22 @@ func describe(err error) string {
 		return "アクセスが拒否されました。リポジトリへの権限を確認してください"
 	case strings.Contains(lower, "already exists and is not an empty directory"):
 		return "保存先に既存の内容があります"
+	case strings.Contains(lower, "not possible to fast-forward"),
+		strings.Contains(lower, "divergent branches"):
+		return "ローカルにコミットがあるため fast-forward できません。手動で git pull してください"
+	case strings.Contains(lower, "your local changes"),
+		strings.Contains(lower, "would be overwritten by merge"):
+		return "未コミットの変更があるため更新できませんでした"
+	case strings.Contains(lower, "no tracking information"),
+		strings.Contains(lower, "no upstream branch"):
+		return "更新先のブランチが設定されていません"
+	case strings.Contains(lower, "no such ref was fetched"),
+		strings.Contains(lower, "couldn't find remote ref"):
+		return "更新先のブランチが見つかりません"
+	case strings.Contains(lower, "not currently on a branch"):
+		return "ブランチから外れているため更新できません。ブランチを切り替えてから実行してください"
+	case strings.Contains(lower, "not a git repository"):
+		return "保存先は Git リポジトリではありません"
 	case strings.Contains(lower, "could not resolve host"),
 		strings.Contains(lower, "network is unreachable"):
 		return "ネットワークに接続できません"
@@ -452,4 +587,3 @@ func (r *Runner) TargetPath(spec string) (string, error) {
 	}
 	return filepath.Join(r.Root, name), nil
 }
-

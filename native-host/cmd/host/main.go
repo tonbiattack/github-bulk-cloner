@@ -78,6 +78,8 @@ func serve(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error
 			}
 		case protocol.TypeClone:
 			handleClone(ctx, writer, stderr, req)
+		case protocol.TypePull:
+			handlePull(ctx, writer, stderr, req)
 		default:
 			_ = writer.Write(protocol.Error{
 				Type:      protocol.TypeError,
@@ -92,6 +94,30 @@ func serve(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error
 // handleClone validates the request, clones each repository in order, and
 // reports a per-repository result followed by a summary.
 func handleClone(ctx context.Context, writer *protocol.Writer, stderr io.Writer, req protocol.Request) {
+	handleRepositories(ctx, writer, stderr, req, func(r *clone.Runner, spec string) protocol.Result {
+		return r.Clone(ctx, req.RequestID, spec)
+	})
+}
+
+// handlePull fast-forwards repositories that are already cloned. It never
+// creates anything, so a repository that is not on disk is reported as a
+// failure rather than cloned implicitly.
+func handlePull(ctx context.Context, writer *protocol.Writer, stderr io.Writer, req protocol.Request) {
+	handleRepositories(ctx, writer, stderr, req, func(r *clone.Runner, spec string) protocol.Result {
+		return r.Pull(ctx, req.RequestID, spec)
+	})
+}
+
+// handleRepositories validates the request envelope shared by every
+// per-repository operation, then runs op for each distinct repository and
+// reports one result each, followed by a summary.
+func handleRepositories(
+	ctx context.Context,
+	writer *protocol.Writer,
+	stderr io.Writer,
+	req protocol.Request,
+	op func(*clone.Runner, string) protocol.Result,
+) {
 	fail := func(code, message string) {
 		_ = writer.Write(protocol.Error{
 			Type:      protocol.TypeError,
@@ -149,17 +175,8 @@ func handleClone(ctx context.Context, writer *protocol.Writer, stderr io.Writer,
 		}
 		seen[spec] = true
 
-		result := runner.Clone(ctx, req.RequestID, spec)
-		switch result.Status {
-		case protocol.StatusSuccess:
-			summary.Success++
-		case protocol.StatusSkipped:
-			summary.Skipped++
-		case protocol.StatusConflict:
-			summary.Conflict++
-		default:
-			summary.Failed++
-		}
+		result := op(runner, spec)
+		recordResult(&summary, result.Status)
 		if err := writer.Write(result); err != nil {
 			fmt.Fprintf(stderr, "host: cannot write result: %v\n", err)
 			return
@@ -173,3 +190,16 @@ func handleClone(ctx context.Context, writer *protocol.Writer, stderr io.Writer,
 	})
 }
 
+// recordResult counts one repository outcome into the summary.
+func recordResult(summary *protocol.Summary, status string) {
+	switch status {
+	case protocol.StatusSuccess:
+		summary.Success++
+	case protocol.StatusSkipped:
+		summary.Skipped++
+	case protocol.StatusConflict:
+		summary.Conflict++
+	default:
+		summary.Failed++
+	}
+}

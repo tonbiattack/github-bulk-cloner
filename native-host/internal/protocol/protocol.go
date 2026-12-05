@@ -20,7 +20,10 @@ const MaxMessageSize = 1 << 20
 // Message types accepted from the extension.
 const (
 	TypeClone = "clone"
-	TypePing  = "ping"
+	// TypePull updates repositories that are already cloned. It never
+	// creates or overwrites anything: a missing destination is an error.
+	TypePull = "pull"
+	TypePing = "ping"
 )
 
 // Message types sent to the extension.
